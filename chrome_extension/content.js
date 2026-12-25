@@ -1,39 +1,68 @@
-// Inject styles
-const style = document.createElement('style');
-style.textContent = `
-  .distill-btn {
-    position: absolute;
-    bottom: 10px;
-    right: 10px;
-    z-index: 9999;
-    background: linear-gradient(135deg, #6a11cb 0%, #2575fc 100%);
-    color: white;
-    border: none; 
+// Toast Notification Styles
+const toastStyle = document.createElement('style');
+toastStyle.textContent = `
+  .distill-toast {
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    z-index: 10000;
+    background: #1f2937; /* Dark gray/black */
+    color: #f3f4f6; /* White/gray */
+    padding: 12px 16px;
     border-radius: 8px;
-    padding: 8px 12px;
-    cursor: pointer;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.1), 0 2px 4px rgba(0,0,0,0.06);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     font-size: 14px;
-    font-weight: 600;
-    box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-    transition: all 0.2s ease;
     display: flex;
-    align-items: center;
-    gap: 6px;
+    flex-direction: column;
+    gap: 4px;
+    opacity: 0;
+    transform: translateY(-10px);
+    transition: opacity 0.3s ease, transform 0.3s ease;
+    pointer-events: none; /* Don't block clicks */
   }
-  .distill-btn:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 8px rgba(0,0,0,0.15);
-  }
-  .distill-btn:active {
+  .distill-toast.show {
+    opacity: 1;
     transform: translateY(0);
   }
-  .distill-btn.loading {
-    opacity: 0.7;
-    cursor: wait;
+  .distill-toast-title {
+    font-weight: 600;
+    color: #60a5fa; /* Blue-400 */
+  }
+  .distill-toast-stats {
+    font-size: 12px;
+    color: #9ca3af; /* Gray-400 */
   }
 `;
-document.head.appendChild(style);
+document.head.appendChild(toastStyle);
+
+// Helper to show toast
+function showToast(title, stats) {
+  let toast = document.querySelector('.distill-toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.className = 'distill-toast';
+    document.body.appendChild(toast);
+  }
+
+  toast.innerHTML = `
+        <div class="distill-toast-title">${title}</div>
+        <div class="distill-toast-stats">${stats}</div>
+    `;
+
+  // Trigger reflow
+  void toast.offsetWidth;
+
+  toast.classList.add('show');
+
+  // Hide after 5 seconds
+  setTimeout(() => {
+    toast.classList.remove('show');
+  }, 5000);
+}
+
+
+
 
 // Settings
 let backendUrl = 'http://localhost:8000';
@@ -153,119 +182,20 @@ function findSendButton(inputArea) {
   return null;
 }
 
-// Inject button
-function injectButton(inputArea) {
-  // Check if button already exists in parent container
-  const parent = inputArea.parentElement;
-  if (parent.querySelector('.distill-btn')) return;
+// Track attached elements in this session
+const attachedInputs = new WeakSet();
+const attachedButtons = new WeakSet();
 
-  // Make sure parent is relative for absolute positioning
-  const computedStyle = window.getComputedStyle(parent);
-  if (computedStyle.position === 'static') {
-    parent.style.position = 'relative';
-  }
+// Attach auto-compress listeners (Enter key & Send Button)
+function attachDistillListeners(inputArea) {
+  // Check if we already attached listeners to this specific input in THIS session
+  if (attachedInputs.has(inputArea)) return;
 
-  const btn = document.createElement('button');
-  btn.className = 'distill-btn';
-  btn.innerHTML = `
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M4 4H20L14 14V20L10 22V14L4 4Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-    Distill
-  `;
-
-  // Define Reset Logic
-  function resetBtn() {
-    btn.innerHTML = `
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M4 4H20L14 14V20L10 22V14L4 4Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        Distill
-      `;
-    // Ensure button is still attached
-    if (!parent.contains(btn)) {
-      parent.appendChild(btn);
-    }
-  }
-
-  // Click Handler
-  btn.addEventListener('click', async (e) => {
-    e.preventDefault();
-    e.stopPropagation(); // prevent submitting form
-    console.log('Distill button clicked');
-
-    // Re-acquire input area to avoid stale reference
-    let currentInput = inputArea;
-    if (!currentInput.isConnected) {
-      console.log('original input detached, searching for new input...');
-      const potentialInput = btn.parentElement.querySelector('div[contenteditable="true"], textarea');
-      if (potentialInput) {
-        currentInput = potentialInput;
-        console.log('Found input relative to button parent.');
-      } else {
-        currentInput = findInputArea();
-        console.log('Fallback to global search found:', currentInput);
-      }
-    }
-
-    if (!currentInput) {
-      console.error('Could not find input element.');
-      alert('Could not find input element. Please refresh the page.');
-      return;
-    }
-
-    const text = getInputText(currentInput);
-    console.log('Input text found:', text ? text.substring(0, 50) + '...' : 'None');
-
-    if (!text || text.trim().length === 0) return;
-
-    btn.classList.add('loading');
-    btn.innerHTML = 'Compressing...';
-
-    try {
-      console.log('Sending message to background script...');
-      const runtime = (typeof browser !== 'undefined') ? browser.runtime : chrome.runtime;
-
-      runtime.sendMessage({
-        action: 'compress_prompt',
-        backendUrl: backendUrl,
-        context: text,
-        rate: compressionRate
-      }, (response) => {
-        if (chrome.runtime.lastError) {
-          console.error('Runtime Error:', chrome.runtime.lastError);
-          alert('Error communicating with extension background script.');
-          btn.classList.remove('loading');
-          resetBtn();
-          return;
-        }
-
-        if (response && response.success) {
-          const compressedText = response.data.compressed_prompt;
-          console.log('Compression successful, setting text...');
-          setInputText(currentInput, compressedText);
-        } else {
-          console.error('Distill API Error:', response ? response.error : 'Unknown error');
-          alert('Failed to compress prompt. Is the backend running?');
-        }
-
-        btn.classList.remove('loading');
-        resetBtn();
-      });
-
-    } catch (err) {
-      console.error('Distill Error:', err);
-      alert('Unexpected error in content script.');
-      btn.classList.remove('loading');
-      resetBtn();
-    }
-  });
-
-  // Append NOW
-  parent.appendChild(btn);
-
-  // Auto-compress Logic: Listen for Enter key AND Send Button Click
+  // Auto-compress Logic
   if (autoCompress) {
+    // Mark as attached
+    attachedInputs.add(inputArea);
+
     let isProcessing = false;
 
     const handleAutoCompress = async (e, triggerType) => {
@@ -280,8 +210,9 @@ function injectButton(inputArea) {
         e.stopPropagation();
         e.stopImmediatePropagation();
 
-        btn.classList.add('loading');
-        btn.innerHTML = 'Compressing...';
+        // Optional: Show some visual feedback? 
+        const originalCursor = document.body.style.cursor;
+        document.body.style.cursor = 'wait';
 
         isProcessing = true; // Set flag to allow re-trigger
 
@@ -304,7 +235,19 @@ function injectButton(inputArea) {
             setInputText(inputArea, compressedText);
 
             console.log('Auto-compression done. Dispatching original event...');
-            btn.innerHTML = 'Compressed! Sending...';
+
+            // Show Notification
+            // Backend returns: origin_tokens, compressed_tokens, ratio, rate
+            if (response.data.origin_tokens && response.data.compressed_tokens) {
+              const percent = response.data.rate ? response.data.rate : '0%';
+              showToast(
+                'Prompt Compressed',
+                `Tokens: ${response.data.origin_tokens} → ${response.data.compressed_tokens} (${percent} size)`
+              );
+            } else {
+              // Fallback if stats missing
+              showToast('Prompt Compressed', 'Text has been optimized.');
+            }
 
             // Wait a tick for UI update
             setTimeout(() => {
@@ -322,8 +265,6 @@ function injectButton(inputArea) {
                 inputArea.dispatchEvent(enterEvent);
               } else if (triggerType === 'Click') {
                 // Re-find button to be safe or use what triggered it if possible
-                // But e.target might be stale if DOM changed? 
-                // Best to re-find.
                 const sendBtn = findSendButton(inputArea);
                 if (sendBtn) sendBtn.click();
               }
@@ -331,41 +272,36 @@ function injectButton(inputArea) {
               // Reset flag after dispatch
               setTimeout(() => {
                 isProcessing = false;
-                resetBtn();
+                document.body.style.cursor = originalCursor;
               }, 500);
             }, 100);
 
           } else {
             console.error('Auto-compress failed:', response.error);
             isProcessing = false;
-            resetBtn();
+            document.body.style.cursor = originalCursor;
           }
         } catch (err) {
           console.error('Auto-compress error:', err);
           isProcessing = false;
-          resetBtn();
-        } finally {
-          btn.classList.remove('loading');
+          document.body.style.cursor = originalCursor;
         }
       }
     };
 
     // 1. Enter Key Listener (Capture Phase)
-    if (!inputArea.dataset.distillEnterListener) {
-      inputArea.dataset.distillEnterListener = 'true';
-      inputArea.addEventListener('keydown', async (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-          await handleAutoCompress(e, 'Enter');
-        }
-      }, true);
-    }
+    inputArea.addEventListener('keydown', async (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        await handleAutoCompress(e, 'Enter');
+      }
+    }, true);
 
     // 2. Send Button Listener (Capture Phase)
     const sendBtn = findSendButton(inputArea);
     if (sendBtn) {
       console.log('Found Send Button:', sendBtn);
-      if (!sendBtn.dataset.distillListener) {
-        sendBtn.dataset.distillListener = 'true';
+      if (!attachedButtons.has(sendBtn)) {
+        attachedButtons.add(sendBtn);
         sendBtn.addEventListener('click', async (e) => {
           await handleAutoCompress(e, 'Click');
         }, true);
@@ -380,7 +316,7 @@ function injectButton(inputArea) {
 const observer = new MutationObserver((mutations) => {
   const inputArea = findInputArea();
   if (inputArea) {
-    injectButton(inputArea);
+    attachDistillListeners(inputArea);
   }
 });
 
@@ -393,6 +329,6 @@ observer.observe(document.body, {
 setTimeout(() => {
   const inputArea = findInputArea();
   if (inputArea) {
-    injectButton(inputArea);
+    attachDistillListeners(inputArea);
   }
 }, 1000);

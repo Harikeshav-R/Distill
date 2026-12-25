@@ -1,5 +1,13 @@
-from typing import List, Union
+from typing import List, Union, Any, Dict, Tuple
 from pydantic import BaseModel, Field
+
+class CompareRequest(BaseModel):
+    """
+    Request model for OpenRouter comparison.
+    """
+    original_prompt: str = Field(..., description="The original uncompressed prompt.")
+    compressed_prompt: str = Field(..., description="The compressed version of the prompt.")
+    model: str = Field("google/gemini-2.5-flash-lite", description="The OpenRouter model to use.")
 
 class CompressPromptRequest(BaseModel):
     """
